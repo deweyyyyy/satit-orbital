@@ -14,8 +14,8 @@ export function parseReplay(raw) {
   if (typeof raw.design !== 'string' || raw.design.length > 4000) return { ok: false, error: 'That replay has no design.' };
   const cfg = decodeDesign(raw.design);
   if (!cfg || !isMission(cfg.missionId)) return { ok: false, error: 'That replay uses a design this version cannot read.' };
-  const seed = Number(raw.seed);
-  if (!Number.isFinite(seed)) return { ok: false, error: 'That run has no replay data.' };
+  const seed = raw.seed;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return { ok: false, error: 'That run has no replay data.' };
   const decisions = (Array.isArray(raw.decisions) ? raw.decisions : []).slice(0, MAX_DECISIONS).map((d) => String(d).slice(0, 16));
   const callsign = String(raw.callsign ?? '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 32) || 'Unknown';
   const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
