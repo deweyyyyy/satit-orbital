@@ -19,18 +19,23 @@ async function call(path, opts = {}, timeoutMs = 0) {
     o.signal = ctl.signal;
     timer = setTimeout(() => ctl.abort(), timeoutMs);
   }
-  let r;
-  try { r = await fetch(path, o); } catch (e) {
-    throw new Error('Could not reach the server. Check your connection and try again.');
+  try {
+    let r;
+    try { r = await fetch(path, o); } catch {
+      throw new Error('Could not reach the server. Check your connection and try again.');
+    }
+    let body = null;
+    try { body = await r.json(); } catch {
+      if (o.signal?.aborted) throw new Error('Could not reach the server. Check your connection and try again.');
+      // Preserve the existing handling of non-JSON HTTP responses.
+    }
+    if (!r.ok) {
+      const err = new Error((body && typeof body.error === 'string' && body.error) || `Request failed (${r.status})`);
+      err.status = r.status;
+      throw err;
+    }
+    return body;
   } finally { clearTimeout(timer); }
-  let body = null;
-  try { body = await r.json(); } catch { /* not JSON */ }
-  if (!r.ok) {
-    const err = new Error((body && typeof body.error === 'string' && body.error) || `Request failed (${r.status})`);
-    err.status = r.status;
-    throw err;
-  }
-  return body;
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -99,15 +104,19 @@ export class Room {
     const ws = new WebSocket(`${proto}://${location.host}/api/room/${encodeURIComponent(this.code)}/ws`);
     this.ws = ws;
     ws.onopen = () => {
-      this.retries = 0;
+      if (ws !== this.ws || this.closedByUser) return;
       // Rejoin the same seat after a reconnect.
       if (this.spectate) ws.send(JSON.stringify({ t: 'join', spectate: true }));
       else ws.send(JSON.stringify({ t: 'join', want: this.role || this.want, token: this.token }));
       clearInterval(this.beat);
-      this.beat = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send('ping'); }, 20000);
+      this.beat = setInterval(() => {
+        if (ws === this.ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
+      }, 20000);
     };
     ws.onmessage = (e) => {
       if (ws !== this.ws) return; // ignore an old socket after reconnecting
+      // A pong confirms a connection survived at least one heartbeat round trip.
+      if (e.data === 'pong') { this.retries = 0; return; }
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
       if (msg.t === 'welcome') { this.role = msg.role; this.token = msg.token || null; }
@@ -121,7 +130,7 @@ export class Room {
       if (e && e.code === 4000) { if (this.handlers.close) this.handlers.close(); return; } // seat taken over by our newer connection
       if (this.retries < 4) {
         this.retries++;
-        setTimeout(() => { if (!this.closedByUser) this.connect(this.want); }, 600 * this.retries);
+        setTimeout(() => { if (!this.closedByUser && ws === this.ws) this.connect(this.want); }, 600 * this.retries);
         if (this.handlers.reconnecting) this.handlers.reconnecting();
       } else if (this.handlers.close) this.handlers.close();
     };

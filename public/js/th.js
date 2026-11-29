@@ -257,6 +257,7 @@ export const TH = {
   'can’t reach this orbit': 'ไปวงโคจรนี้ไม่ถึง',
   'can’t hear you': 'ไม่ได้ยินยานของคุณ',
   'No engine on board': 'ไม่มีเครื่องยนต์บนยาน',
+  'Not enough fuel left': 'เชื้อเพลิงเหลือไม่พอ',
 
   // ---------- missions ----------
   'CubeSat Classroom': 'CubeSat ห้องเรียน',

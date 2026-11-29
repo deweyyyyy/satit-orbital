@@ -133,12 +133,12 @@ export function evaluate(cfg, phase = 'hangar') {
   const massLimit = sandbox ? Infinity : (m.cls === 'cube' ? eq.bus.maxMass : (launcher.cap[dest] ?? 0));
   const launchCost = m.cls === 'cube' ? (launcher.cubeRide ? eq.bus.rideCost : launcher.cost) : launcher.cost;
   const opsCostYr = ground.costYr;
-  const opsCost = opsCostYr * m.years;
+  const days = Math.round(m.years * 365);
+  const opsCost = opsCostYr * days / 365;
   const budget = sandbox ? Infinity : m.budget * lvl.budgetMult;
   const totalCost = scCost + launchCost + opsCost;
   const life = Math.min(eq.bus.life, orbit.lifeCap);
   const storage = eq.bus.storage;
-  const days = Math.round(m.years * 365);
 
   // effective science per instrument per day (before duty cycle and data delivery)
   const instruments = picked.map((i) => {
@@ -387,7 +387,11 @@ export function stepDay(sim) {
     sim.lost += over;
     sim.stored = ev.storage;
   }
-  if (!sim.sandbox) sim.budgetLeft -= ev.opsCostYr / 365;
+  if (!sim.sandbox) {
+    sim.budgetLeft -= ev.opsCostYr / 365;
+    // Avoid ending an exactly funded mission because of accumulated floating-point error.
+    if (Math.abs(sim.budgetLeft) < 1e-9) sim.budgetLeft = 0;
+  }
   sim.today = { gen, sent, duty, power: genNow, load };
   sim.day++;
   sim.mods = sim.mods.filter((md) => sim.day < md.until);
@@ -427,12 +431,14 @@ function buildPending(sim, type) {
   const ev = sim._ev;
   const def = EVENTS[type];
   const hasProp = ev.dvHave > 0;
+  const canDodge = hasProp && sim.dvLeft >= 10;
   const remainingOps = ev.opsCostYr * (sim.days - sim.day) / 365;
   const options = def.options.map((o) => {
     const cost = optionCost(type, o.id, ev, sim);
     const broke = cost > 0 && sim.budgetLeft - cost < remainingOps;
     const noProp = !!(o.needsProp && !hasProp);
-    return { id: o.id, label: o.label, effect: o.effect, cost, disabled: noProp || broke, why: noProp ? 'No engine on board' : broke ? `Not enough money left (needs ${fmtMoney(cost)})` : '' };
+    const lowFuel = !!(o.needsProp && hasProp && !canDodge);
+    return { id: o.id, label: o.label, effect: o.effect, cost, disabled: noProp || lowFuel || broke, why: noProp ? 'No engine on board' : lowFuel ? 'Not enough fuel left' : broke ? `Not enough money left (needs ${fmtMoney(cost)})` : '' };
   });
   let text = def.text;
   if (type === 'opportunity') text = OPPORTUNITY_TEXT[ev.m.id] || text;
@@ -496,7 +502,7 @@ export function decide(sim, optionId) {
       else {
         if (rand() < 0.08) { sim.health = 0; outcome = 'Impact! The debris hit the spacecraft.'; }
         else outcome = 'Phew. It missed by 300 meters.';
-        wise = ev.dvHave <= 0;
+        wise = sim.dvLeft < 10 || ev.dvHave <= 0;
       }
       break;
     case 'opportunity': {
